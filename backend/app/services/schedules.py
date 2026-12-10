@@ -446,4 +446,4 @@ def validate_timezone(name: str) -> None:
     try:
         ZoneInfo(name)
     except ZoneInfoNotFoundError as exc:
-        raise InventoryError("Enter a valid IANA timezone, such as Asia/Kolkata") from exc
+        raise InventoryError("Enter a valid IANA timezone, such as America/New_York") from exc

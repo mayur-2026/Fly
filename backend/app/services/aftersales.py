@@ -154,7 +154,7 @@ def request_refund(db: Session, user: User, booking_code: str) -> dict:
         payment_id=None,
         user_id=booking.user_id,
         amount=Decimal(snapshot["total"]),
-        currency="INR",
+        currency="USD",
         status="requested",
         provider_ref="RFD" + secrets.token_hex(6).upper(),
     )
@@ -214,7 +214,7 @@ def initiate_refund(db: Session, admin: User, booking_code: str, amount_text: st
             payment_id=payment.id if payment is not None else None,
             user_id=booking.user_id,
             amount=amount,
-            currency="INR",
+            currency="USD",
             status="requested",
             provider_ref="RFD" + secrets.token_hex(6).upper(),
         )
@@ -235,14 +235,14 @@ def initiate_refund(db: Session, admin: User, booking_code: str, amount_text: st
         actor_id=admin.id,
         action="refund_sent",
         booking_code=booking.booking_code,
-        summary=f"An operator sent a refund of INR {_money(amount)} for {booking.booking_code}.",
+        summary=f"An operator sent a refund of USD {_money(amount)} for {booking.booking_code}.",
     )
     if booking.user_id is not None:
         notify(
             db,
             user_id=booking.user_id,
             title="Refund sent",
-            body=f"INR {_money(amount)} is being refunded for booking {booking.booking_code}.",
+            body=f"USD {_money(amount)} is being refunded for booking {booking.booking_code}.",
         )
     if used_card:
         refund.status = "succeeded"
@@ -293,7 +293,7 @@ def cancel_ticket(db: Session, user: User, booking_code: str, *, operator: bool)
             payment_id=payment.id if payment is not None else None,
             user_id=booking.user_id,
             amount=amount,
-            currency="INR",
+            currency="USD",
             status="pending",
             provider_ref="RFD" + secrets.token_hex(6).upper(),
         )
@@ -306,14 +306,14 @@ def cancel_ticket(db: Session, user: User, booking_code: str, *, operator: bool)
         actor_id=user.id,
         action="cancellation_requested",
         booking_code=booking.booking_code,
-        summary=f"{who} {booking.booking_code}. Refund due INR {quote['refund_amount']}.",
+        summary=f"{who} {booking.booking_code}. Refund due USD {quote['refund_amount']}.",
     )
     if booking.user_id is not None:
         notify(
             db,
             user_id=booking.user_id,
             title="Ticket cancelled",
-            body=f"Booking {booking.booking_code} is cancelled. Refund due INR {quote['refund_amount']}.",
+            body=f"Booking {booking.booking_code} is cancelled. Refund due USD {quote['refund_amount']}.",
         )
     db.commit()
     return {
@@ -334,8 +334,8 @@ def apply_refund_webhook(db: Session, body: bytes, signature: str) -> dict:
         data = WebhookIn.model_validate(json.loads(body))
     except Exception as exc:
         raise InventoryError("Refund notification could not be read", 400) from exc
-    if data.currency.upper() != "INR":
-        raise InventoryError("Refunds are in INR", 400)
+    if data.currency.upper() != "USD":
+        raise InventoryError("Refunds are in USD", 400)
     refund = db.scalar(select(Refund).where(Refund.provider_ref == data.provider_ref).with_for_update(of=Refund))
     if refund is None:
         raise InventoryError("Refund not found", 404)
@@ -377,14 +377,14 @@ def apply_refund_webhook(db: Session, body: bytes, signature: str) -> dict:
         actor_id=None,
         action="refund_confirmed",
         booking_code=booking.booking_code,
-        summary=f"Refund of INR {_money(refund.amount)} confirmed for {booking.booking_code}.",
+        summary=f"Refund of USD {_money(refund.amount)} confirmed for {booking.booking_code}.",
     )
     if booking.user_id is not None:
         notify(
             db,
             user_id=booking.user_id,
             title="Refund completed",
-            body=f"INR {_money(refund.amount)} was refunded for booking {booking.booking_code}.",
+            body=f"USD {_money(refund.amount)} was refunded for booking {booking.booking_code}.",
         )
     db.commit()
     db.refresh(booking)

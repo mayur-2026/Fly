@@ -279,7 +279,7 @@ class WebhookIn(BaseModel):
     event_id: str = Field(min_length=4, max_length=80)
     status: Literal["succeeded", "failed"]
     amount: str
-    currency: str = "INR"
+    currency: str = "USD"
 
 
 class TicketOut(BaseModel):

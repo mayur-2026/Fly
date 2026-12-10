@@ -51,7 +51,7 @@ def test_webhook_confirms_the_held_fare_and_issues_a_signed_ticket(client: TestC
         client,
         {
             "amount": checkout["amount"],
-            "currency": "INR",
+            "currency": "USD",
             "event_id": "evt_forged",
             "provider_ref": checkout["provider_ref"],
             "status": "succeeded",
@@ -65,7 +65,7 @@ def test_webhook_confirms_the_held_fare_and_issues_a_signed_ticket(client: TestC
         client,
         {
             "amount": "1.00",
-            "currency": "INR",
+            "currency": "USD",
             "event_id": "evt_low",
             "provider_ref": checkout["provider_ref"],
             "status": "succeeded",
@@ -117,7 +117,7 @@ def test_failed_webhook_returns_the_booking_to_the_hold(client: TestClient, db, 
         client,
         {
             "amount": checkout["amount"],
-            "currency": "INR",
+            "currency": "USD",
             "event_id": "evt_fail",
             "provider_ref": checkout["provider_ref"],
             "status": "failed",
@@ -143,7 +143,7 @@ def test_webhook_after_expiry_does_not_confirm(client: TestClient, db, admin_tok
         client,
         {
             "amount": checkout["amount"],
-            "currency": "INR",
+            "currency": "USD",
             "event_id": "evt_late",
             "provider_ref": checkout["provider_ref"],
             "status": "succeeded",
@@ -161,7 +161,7 @@ def test_same_webhook_event_is_idempotent(client: TestClient, db, admin_token: s
     checkout = _checkout(client, token, hold["id"])
     payload = {
         "amount": checkout["amount"],
-        "currency": "INR",
+        "currency": "USD",
         "event_id": f"evt_{uuid.uuid4().hex[:8]}",
         "provider_ref": checkout["provider_ref"],
         "status": "succeeded",

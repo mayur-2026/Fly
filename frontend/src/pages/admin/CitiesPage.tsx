@@ -7,7 +7,7 @@ export function CitiesPage() {
   const [cities, setCities] = useState<City[]>([]);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [timezone, setTimezone] = useState("America/New_York");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -32,7 +32,7 @@ export function CitiesPage() {
       });
       setName("");
       setCode("");
-      setTimezone("Asia/Kolkata");
+      setTimezone("America/New_York");
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add the city");

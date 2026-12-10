@@ -441,7 +441,7 @@ export function ScheduleFormPage({ kind }: { kind: ScheduleType }) {
               </div>
             ))}
           </div>
-          <h2>Prices (INR)</h2>
+          <h2>Prices (USD)</h2>
           <div className="field-grid">
             {priceClasses.map((seatClass) => (
               <label key={seatClass}>

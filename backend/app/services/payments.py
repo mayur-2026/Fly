@@ -43,7 +43,7 @@ def _checkout(payment: Payment, booking: Booking, checkout_url: str | None = Non
     }
 
 
-def _paise(amount: Decimal) -> int:
+def _cents(amount: Decimal) -> int:
     return int((Decimal(amount) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
@@ -65,7 +65,7 @@ def send_card_refund(payment_intent: str, amount: Decimal, idempotency_key: str)
         raise InventoryError("Card refunds are not configured", 503)
     stripe.api_key = settings.stripe_secret_key
     try:
-        stripe.Refund.create(payment_intent=payment_intent, amount=_paise(amount), idempotency_key=idempotency_key)
+        stripe.Refund.create(payment_intent=payment_intent, amount=_cents(amount), idempotency_key=idempotency_key)
     except stripe.StripeError as exc:
         raise InventoryError("The refund could not be sent to the card", 502) from exc
 
@@ -83,8 +83,8 @@ def _stripe_refund(payment_intent: str | None, event_id: str) -> None:
 def _attach_stripe_session(db: Session, payment: Payment, booking: Booking) -> str | None:
     if not settings.stripe_secret_key:
         return None
-    if payment.currency.upper() != "INR":
-        raise InventoryError("Card checkout is available for INR fares", 400)
+    if payment.currency.upper() != "USD":
+        raise InventoryError("Card checkout is available for USD fares", 400)
     stripe.api_key = settings.stripe_secret_key
     if payment.stripe_session_id:
         current = stripe.checkout.Session.retrieve(payment.stripe_session_id)
@@ -102,8 +102,8 @@ def _attach_stripe_session(db: Session, payment: Payment, booking: Booking) -> s
                 {
                     "quantity": 1,
                     "price_data": {
-                        "currency": "inr",
-                        "unit_amount": _paise(payment.amount),
+                        "currency": "usd",
+                        "unit_amount": _cents(payment.amount),
                         "product_data": {"name": f"Fly ticket {booking.booking_code}"},
                     },
                 }
@@ -175,7 +175,7 @@ def start_checkout(db: Session, user: User, booking_id: int) -> dict:
         booking_id=booking.id,
         user_id=user.id,
         amount=Decimal(snapshot["total"]),
-        currency="INR",
+        currency="USD",
         status="pending",
         provider_ref="PAY" + secrets.token_hex(6).upper(),
     )
@@ -206,7 +206,7 @@ def _confirm_paid(db: Session, payment: Payment, booking: Booking, event_id: str
             db,
             user_id=booking.user_id,
             title="Ticket confirmed",
-            body=f"Booking {booking.booking_code} is confirmed for INR {_money(payment.amount)}.",
+            body=f"Booking {booking.booking_code} is confirmed for USD {_money(payment.amount)}.",
         )
     db.commit()
     db.refresh(booking)
@@ -221,8 +221,8 @@ def apply_webhook(db: Session, body: bytes, signature: str) -> dict:
         data = WebhookIn.model_validate(json.loads(body))
     except (json.JSONDecodeError, ValidationError, UnicodeError) as exc:
         raise InventoryError("Payment notification could not be read", 400) from exc
-    if data.currency.upper() != "INR":
-        raise InventoryError("Payments are in INR", 400)
+    if data.currency.upper() != "USD":
+        raise InventoryError("Payments are in USD", 400)
 
     payment = db.scalar(select(Payment).where(Payment.provider_ref == data.provider_ref).with_for_update(of=Payment))
     if payment is None:
@@ -367,9 +367,9 @@ def _settle_paid_session(db: Session, payment: Payment, booking: Booking, sessio
             }
         return {"received": True, "status": payment.status, "booking_code": booking.booking_code}
 
-    expected = _paise(Decimal(payment.amount))
+    expected = _cents(Decimal(payment.amount))
     currency = str(session.get("currency") or "").lower()
-    mismatch = session.get("amount_total") != expected or currency != "inr"
+    mismatch = session.get("amount_total") != expected or currency != "usd"
     moment = utcnow()
     late = booking.status != "pending_payment" or booking.expires_at is None or booking.expires_at <= moment
     if mismatch or late:

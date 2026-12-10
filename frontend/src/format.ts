@@ -10,9 +10,9 @@ export function formatWhen(localIso: string): string {
 export function formatMoney(amount: string): string {
   const value = Number(amount);
   if (Number.isNaN(value)) return amount;
-  return new Intl.NumberFormat("en-IN", {
+  return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "INR",
+    currency: "USD",
     maximumFractionDigits: value % 1 === 0 ? 0 : 2,
   }).format(value);
 }

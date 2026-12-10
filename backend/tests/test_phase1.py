@@ -8,10 +8,10 @@ from tests.conftest import auth
 
 
 def _cities(db) -> tuple[int, int]:
-    delhi = db.scalar(select(City).where(City.code == "DEL"))
-    mumbai = db.scalar(select(City).where(City.code == "BOM"))
-    assert delhi is not None and mumbai is not None
-    return delhi.id, mumbai.id
+    new_york = db.scalar(select(City).where(City.code == "NYC"))
+    los_angeles = db.scalar(select(City).where(City.code == "LAX"))
+    assert new_york is not None and los_angeles is not None
+    return new_york.id, los_angeles.id
 
 
 def _flight(origin: int, destination: int, **overrides) -> dict:
@@ -87,7 +87,7 @@ def test_publish_flight_and_hide_drafts(client: TestClient, db, admin_token: str
     schedule = created.json()
     assert schedule["status"] == "draft"
     assert schedule["capacity"] == {"business": 2, "economy": 6}
-    assert schedule["departure_at"].startswith("2026-12-20T04:00:00")
+    assert schedule["departure_at"].startswith("2026-12-20T14:30:00")
     assert len(schedule["seats"]) == 8
 
     hidden = client.get("/api/schedules/published", headers=auth(customer_token))
@@ -124,14 +124,14 @@ def test_local_departure_date_is_not_utc_date(client: TestClient, db, admin_toke
         json=_flight(
             origin,
             destination,
-            departure_local="2026-12-20T00:30:00",
-            arrival_local="2026-12-20T03:00:00",
+            departure_local="2026-12-20T22:30:00",
+            arrival_local="2026-12-21T01:00:00",
         ),
         headers=headers,
     )
     assert created.status_code == 201, created.text
     schedule_id = created.json()["id"]
-    assert created.json()["departure_at"].startswith("2026-12-19T19:00:00")
+    assert created.json()["departure_at"].startswith("2026-12-21T03:30:00")
     assert client.post(f"/api/schedules/{schedule_id}/publish", headers=headers).status_code == 200
 
     local_day = client.get(
@@ -141,7 +141,7 @@ def test_local_departure_date_is_not_utc_date(client: TestClient, db, admin_toke
     )
     utc_day = client.get(
         "/api/schedules/published",
-        params={"journey_date": "2026-12-19"},
+        params={"journey_date": "2026-12-21"},
         headers=auth(customer_token),
     )
     assert schedule_id in {item["id"] for item in local_day.json()}

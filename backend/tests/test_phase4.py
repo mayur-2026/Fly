@@ -99,7 +99,7 @@ def test_refund_webhook_confirms_when_demo_checkout_is_off(client: TestClient, d
     body = json.dumps(
         {
             "amount": "4500.00",
-            "currency": "INR",
+            "currency": "USD",
             "event_id": "evt_admin_refund",
             "provider_ref": refund.provider_ref,
             "status": "succeeded",

@@ -21,7 +21,7 @@ def _event(provider_ref: str, amount: int = 450000, event_id: str = "evt_stripe_
             "object": {
                 "payment_status": "paid",
                 "amount_total": amount,
-                "currency": "inr",
+                "currency": "usd",
                 "payment_intent": "pi_test_1",
                 "client_reference_id": provider_ref,
                 "metadata": {"provider_ref": provider_ref},
@@ -51,7 +51,7 @@ def test_checkout_opens_stripe_for_the_held_fare(client: TestClient, db, admin_t
     assert checkout["checkout_url"] == "https://checkout.stripe.com/c/pay/cs_test_123"
     assert checkout["amount"] == "4500.00"
     assert captured["line_items"][0]["price_data"]["unit_amount"] == 450000
-    assert captured["line_items"][0]["price_data"]["currency"] == "inr"
+    assert captured["line_items"][0]["price_data"]["currency"] == "usd"
     assert captured["metadata"]["provider_ref"] == checkout["provider_ref"]
     assert f"ref={checkout['provider_ref']}" in captured["success_url"]
     payment = db.scalar(select(Payment).where(Payment.provider_ref == checkout["provider_ref"]))
@@ -148,7 +148,7 @@ def test_return_confirms_when_stripe_reports_the_session_paid(client: TestClient
             "id": session_id,
             "payment_status": "paid",
             "amount_total": 450000,
-            "currency": "inr",
+            "currency": "usd",
             "payment_intent": "pi_return",
             "metadata": {"provider_ref": checkout["provider_ref"]},
         }
