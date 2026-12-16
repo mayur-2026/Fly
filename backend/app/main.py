@@ -68,3 +68,12 @@ app.include_router(aftersales.router, prefix="/api")
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/.well-known/zivva.json")
+def zivva_well_known() -> dict[str, str]:
+    return {
+        "site_id": "site_Ct4fGNwxhUiPPoas",
+        "verification": "zvc_s8_XnVn_kKTDr95jwToO221y6t_1qsnJ",
+        "openapi": "https://fly-ldwj.onrender.com:443/openapi.json",
+    }
