@@ -207,11 +207,31 @@ class SummaryOut(BaseModel):
     by_status: dict[str, int]
 
 
+def _clean_optional_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    name = value.strip()
+    return name or None
+
+
+def _clean_optional_email(value: str | None) -> str | None:
+    if value is None:
+        return None
+    email = value.strip().lower()
+    if not email:
+        return None
+    if "@" not in email or email.startswith("@") or email.endswith("@") or " " in email:
+        raise ValueError("Enter a valid email address")
+    return email
+
+
 class HoldIn(BaseModel):
     schedule_id: int
     seat_ids: list[int] = Field(min_length=1, max_length=6)
     boarding_point: str | None = None
     drop_point: str | None = None
+    guest_name: str | None = Field(default=None, max_length=120)
+    guest_email: str | None = Field(default=None, max_length=255)
 
     @field_validator("boarding_point", "drop_point")
     @classmethod
@@ -220,6 +240,16 @@ class HoldIn(BaseModel):
             return None
         text = value.strip()
         return text or None
+
+    @field_validator("guest_name")
+    @classmethod
+    def normalize_guest_name(cls, value: str | None) -> str | None:
+        return _clean_optional_name(value)
+
+    @field_validator("guest_email")
+    @classmethod
+    def normalize_guest_email(cls, value: str | None) -> str | None:
+        return _clean_optional_email(value)
 
 
 class HeldSeatOut(BaseModel):
@@ -249,6 +279,7 @@ class HoldOut(BaseModel):
     expires_at: datetime
     boarding_point: str | None
     drop_point: str | None
+    guest_token: str | None = None
     total: str
     seats: list[HeldSeatOut]
     trip: HoldTripOut
@@ -256,6 +287,18 @@ class HoldOut(BaseModel):
 
 class CheckoutIn(BaseModel):
     booking_id: int
+    guest_name: str | None = Field(default=None, max_length=120)
+    guest_email: str | None = Field(default=None, max_length=255)
+
+    @field_validator("guest_name")
+    @classmethod
+    def normalize_guest_name(cls, value: str | None) -> str | None:
+        return _clean_optional_name(value)
+
+    @field_validator("guest_email")
+    @classmethod
+    def normalize_guest_email(cls, value: str | None) -> str | None:
+        return _clean_optional_email(value)
 
 
 class CheckoutOut(BaseModel):
@@ -289,6 +332,8 @@ class TicketOut(BaseModel):
     seats: list[HeldSeatOut]
     boarding_point: str | None
     drop_point: str | None
+    guest_name: str | None = None
+    guest_email: str | None = None
     trip: HoldTripOut
     qr_token: str
     refund_status: Literal["none", "requested", "pending", "succeeded", "failed"] = "none"

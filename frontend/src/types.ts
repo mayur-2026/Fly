@@ -69,6 +69,8 @@ export type Ticket = {
   seats: { seat_id: number | null; seat_number: string; seat_class: string; price: string }[];
   boarding_point: string | null;
   drop_point: string | null;
+  guest_name?: string | null;
+  guest_email?: string | null;
   trip: Hold["trip"];
   qr_token: string;
   refund_status: "none" | "requested" | "pending" | "succeeded" | "failed";
@@ -148,6 +150,7 @@ export type Hold = {
   expires_at: string;
   boarding_point: string | null;
   drop_point: string | null;
+  guest_token?: string | null;
   total: string;
   seats: { seat_id: number | null; seat_number: string; seat_class: string; price: string }[];
   trip: {

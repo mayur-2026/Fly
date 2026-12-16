@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.deps import get_current_user, get_db, require_admin
+from app.deps import BookingActor, get_booking_actor, get_current_user, get_db, require_admin
 from app.models import User
 from app.schemas import (
     AdminBookingOut,
@@ -89,13 +89,21 @@ def operator_cancel(
 
 
 @router.get("/tickets/{booking_code}/cancellation", response_model=CancellationQuote)
-def quote(booking_code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
-    return _call(lambda: cancellation_quote(db, user, booking_code, operator=False))
+def quote(
+    booking_code: str,
+    db: Session = Depends(get_db),
+    actor: BookingActor = Depends(get_booking_actor),
+) -> dict:
+    return _call(lambda: cancellation_quote(db, actor, booking_code, operator=False))
 
 
 @router.post("/tickets/{booking_code}/cancel", response_model=CancelResult)
-def cancel(booking_code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
-    return _call(lambda: request_refund(db, user, booking_code))
+def cancel(
+    booking_code: str,
+    db: Session = Depends(get_db),
+    actor: BookingActor = Depends(get_booking_actor),
+) -> dict:
+    return _call(lambda: request_refund(db, actor, booking_code))
 
 
 @router.post("/refunds/webhook", response_model=RefundResultOut)

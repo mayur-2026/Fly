@@ -20,17 +20,19 @@ import { ScheduleListPage } from "./pages/admin/ScheduleListPage";
 function Gate({ admin = false, children }: { admin?: boolean; children: ReactNode }) {
   const { user, ready } = useAuth();
   if (!ready) return <div className="center-screen">Loading…</div>;
-  if (!user) return <Navigate to="/login" replace />;
-  if (admin && user.role !== "admin") return <Navigate to="/app" replace />;
-  if (!admin && user.role === "admin") return <Navigate to="/admin" replace />;
+  if (admin) {
+    if (!user) return <Navigate to="/login" replace />;
+    if (user.role !== "admin") return <Navigate to="/app" replace />;
+    return children;
+  }
+  if (user?.role === "admin") return <Navigate to="/admin" replace />;
   return children;
 }
 
 function HomeRedirect() {
   const { user, ready } = useAuth();
   if (!ready) return <div className="center-screen">Loading…</div>;
-  if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={user.role === "admin" ? "/admin" : "/app"} replace />;
+  return <Navigate to={user?.role === "admin" ? "/admin" : "/app"} replace />;
 }
 
 export default function App() {

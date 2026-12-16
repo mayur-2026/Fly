@@ -3,8 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.deps import get_current_user, get_db
-from app.models import User
+from app.deps import BookingActor, get_booking_actor, get_db
 from app.schemas import CheckoutIn, CheckoutOut, PaymentResultOut, PaymentStatusOut, TicketCheckOut, TicketOut
 from app.services.payments import (
     apply_stripe_event,
@@ -12,6 +11,7 @@ from app.services.payments import (
     demo_checkout,
     get_ticket,
     list_tickets,
+    lookup_ticket,
     payment_status,
     start_checkout,
     verify_ticket,
@@ -29,18 +29,22 @@ def _call(action):
 
 
 @router.post("/payments", response_model=CheckoutOut, status_code=201)
-def checkout(payload: CheckoutIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
-    return _call(lambda: start_checkout(db, user, payload.booking_id))
+def checkout(
+    payload: CheckoutIn,
+    db: Session = Depends(get_db),
+    actor: BookingActor = Depends(get_booking_actor),
+) -> dict:
+    return _call(lambda: start_checkout(db, actor, payload.booking_id, payload.guest_name, payload.guest_email))
 
 
 @router.post("/payments/{provider_ref}/demo", response_model=PaymentResultOut)
-def demo(provider_ref: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
-    return _call(lambda: demo_checkout(db, user, provider_ref))
+def demo(provider_ref: str, db: Session = Depends(get_db), actor: BookingActor = Depends(get_booking_actor)) -> dict:
+    return _call(lambda: demo_checkout(db, actor, provider_ref))
 
 
 @router.get("/payments/{provider_ref}", response_model=PaymentStatusOut)
-def status(provider_ref: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
-    return _call(lambda: payment_status(db, user, provider_ref))
+def status(provider_ref: str, db: Session = Depends(get_db), actor: BookingActor = Depends(get_booking_actor)) -> dict:
+    return _call(lambda: payment_status(db, actor, provider_ref))
 
 
 @router.post("/payments/stripe/webhook")
@@ -64,8 +68,13 @@ async def webhook(request: Request, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/tickets", response_model=list[TicketOut])
-def mine(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[dict]:
-    return _call(lambda: list_tickets(db, user))
+def mine(db: Session = Depends(get_db), actor: BookingActor = Depends(get_booking_actor)) -> list[dict]:
+    return _call(lambda: list_tickets(db, actor))
+
+
+@router.get("/tickets/lookup", response_model=TicketOut)
+def find_ticket(booking_code: str, email: str | None = None, db: Session = Depends(get_db)) -> dict:
+    return _call(lambda: lookup_ticket(db, booking_code, email))
 
 
 @router.get("/tickets/verify", response_model=TicketCheckOut)
@@ -74,5 +83,9 @@ def check(token: str, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/tickets/{booking_code}", response_model=TicketOut)
-def ticket(booking_code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
-    return _call(lambda: get_ticket(db, user, booking_code))
+def ticket(
+    booking_code: str,
+    db: Session = Depends(get_db),
+    actor: BookingActor = Depends(get_booking_actor),
+) -> dict:
+    return _call(lambda: get_ticket(db, actor, booking_code))

@@ -9,10 +9,11 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import stripe
 from pydantic import ValidationError
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, exists, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.deps import BookingActor, as_actor
 from app.models import Booking, Payment, Refund, SeatLock, User, utcnow
 from app.schemas import WebhookIn
 from app.services.holds import booking_snapshot, expire_due_holds
@@ -144,6 +145,8 @@ def ticket_for(db: Session, booking: Booking) -> dict:
         "seats": snapshot["seats"],
         "boarding_point": snapshot["boarding_point"],
         "drop_point": snapshot["drop_point"],
+        "guest_name": booking.guest_name,
+        "guest_email": booking.guest_email,
         "trip": snapshot["trip"],
         "qr_token": ticket_token(snapshot) if confirmed else "",
         "refund_status": refund.status if refund is not None else "none",
@@ -152,15 +155,27 @@ def ticket_for(db: Session, booking: Booking) -> dict:
     }
 
 
-def start_checkout(db: Session, user: User, booking_id: int) -> dict:
+def start_checkout(
+    db: Session,
+    actor: BookingActor | User,
+    booking_id: int,
+    guest_name: str | None = None,
+    guest_email: str | None = None,
+) -> dict:
+    actor = as_actor(actor)
     if expire_due_holds(db):
         db.commit()
     booking = db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update(of=Booking))
-    if booking is None or booking.user_id != user.id:
+    if booking is None or not actor.owns_booking(booking):
         raise InventoryError("Hold not found", 404)
     moment = utcnow()
     if booking.expires_at is None or booking.expires_at <= moment or booking.status not in ("hold", "pending_payment"):
         raise InventoryError("This hold is no longer active", 400)
+    if actor.user is None:
+        if guest_name is not None:
+            booking.guest_name = guest_name
+        if guest_email is not None:
+            booking.guest_email = guest_email
     existing = db.scalar(
         select(Payment)
         .where(Payment.booking_id == booking.id, Payment.status == "pending")
@@ -173,7 +188,7 @@ def start_checkout(db: Session, user: User, booking_id: int) -> dict:
     snapshot = booking_snapshot(db, booking)
     payment = Payment(
         booking_id=booking.id,
-        user_id=user.id,
+        user_id=actor.user_id,
         amount=Decimal(snapshot["total"]),
         currency="USD",
         status="pending",
@@ -267,14 +282,15 @@ def apply_webhook(db: Session, body: bytes, signature: str) -> dict:
     return _confirm_paid(db, payment, booking, data.event_id)
 
 
-def demo_checkout(db: Session, user: User, provider_ref: str) -> dict:
+def demo_checkout(db: Session, actor: BookingActor | User, provider_ref: str) -> dict:
+    actor = as_actor(actor)
     if not settings.payment_demo:
         raise InventoryError("Demo checkout is turned off", 404)
     payment = db.scalar(select(Payment).where(Payment.provider_ref == provider_ref))
-    if payment is None or payment.user_id != user.id:
+    if payment is None:
         raise InventoryError("Payment not found", 404)
     booking = db.get(Booking, payment.booking_id)
-    if booking is None:
+    if booking is None or not actor.owns_booking(booking):
         raise InventoryError("Payment not found", 404)
     if payment.status == "succeeded" and booking.status == "confirmed":
         return {"status": "succeeded", "booking_code": booking.booking_code, "ticket": ticket_for(db, booking)}
@@ -311,9 +327,10 @@ def _load_open_payment(db: Session, provider_ref: str) -> tuple[Payment, Booking
     return payment, booking
 
 
-def payment_status(db: Session, user: User, provider_ref: str) -> dict:
+def payment_status(db: Session, actor: BookingActor | User, provider_ref: str) -> dict:
+    actor = as_actor(actor)
     payment, booking = _load_open_payment(db, provider_ref)
-    if payment.user_id != user.id:
+    if not actor.owns_booking(booking):
         raise InventoryError("Payment not found", 404)
     if (
         payment.status == "pending"
@@ -415,19 +432,51 @@ def apply_stripe_event(db: Session, event) -> dict:
     return result
 
 
-def list_tickets(db: Session, user: User) -> list[dict]:
+def _ticket_clause():
+    paid_before = exists().where(Payment.booking_id == Booking.id, Payment.status == "succeeded")
+    return or_(
+        Booking.status.in_(("confirmed", "refunded")),
+        and_(Booking.status == "cancelled", paid_before),
+    )
+
+
+def list_tickets(db: Session, actor: BookingActor | User) -> list[dict]:
+    actor = as_actor(actor)
+    if actor.user is not None:
+        owner_filter = Booking.user_id == actor.user.id
+    elif actor.guest_token:
+        owner_filter = (Booking.user_id.is_(None)) & (Booking.guest_token == actor.guest_token)
+    else:
+        return []
     bookings = db.scalars(
         select(Booking)
-        .where(Booking.user_id == user.id, Booking.status.in_(("confirmed", "cancelled", "refunded")))
+        .where(owner_filter, _ticket_clause())
         .order_by(Booking.id.desc())
     ).all()
     return [ticket_for(db, booking) for booking in bookings]
 
 
-def get_ticket(db: Session, user: User, booking_code: str) -> dict:
-    booking = db.scalar(select(Booking).where(Booking.booking_code == booking_code))
-    if booking is None or booking.user_id != user.id or booking.status not in ("confirmed", "cancelled", "refunded"):
+def get_ticket(db: Session, actor: BookingActor | User, booking_code: str) -> dict:
+    actor = as_actor(actor)
+    booking = db.scalar(select(Booking).where(Booking.booking_code == booking_code, _ticket_clause()))
+    if booking is None or not actor.owns_booking(booking):
         raise InventoryError("Ticket not found", 404)
+    return ticket_for(db, booking)
+
+
+def lookup_ticket(db: Session, booking_code: str, email: str | None = None) -> dict:
+    code = booking_code.strip().upper()
+    clean_email = email.strip().lower() if email and email.strip() else None
+    booking = db.scalar(select(Booking).where(Booking.booking_code == code, _ticket_clause()))
+    if booking is None:
+        raise InventoryError("Ticket not found", 404)
+    if booking.user_id is not None:
+        owner = db.get(User, booking.user_id)
+        if owner is None or not clean_email or owner.email.lower() != clean_email:
+            raise InventoryError("Ticket not found", 404)
+    elif booking.guest_email:
+        if not clean_email or booking.guest_email.lower() != clean_email:
+            raise InventoryError("Ticket not found", 404)
     return ticket_for(db, booking)
 
 

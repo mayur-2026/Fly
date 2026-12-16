@@ -63,7 +63,7 @@ export function RegisterPage() {
           {pending ? "Creating account…" : "Create account"}
         </button>
         <p className="fine-print">
-          <Link to="/login">Already have an account</Link>
+          <Link to="/login">Already have an account</Link> · <Link to="/app">Continue without signing in</Link>
         </p>
       </form>
     </div>

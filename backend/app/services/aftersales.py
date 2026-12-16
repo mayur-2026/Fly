@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.deps import BookingActor, as_actor
 from app.models import AuditEvent, Booking, Notice, Payment, Refund, RefundPolicy, Schedule, SeatLock, User, utcnow
 from app.schemas import WebhookIn
 from app.services.holds import booking_snapshot
@@ -118,7 +119,8 @@ def _departure(db: Session, booking: Booking):
     return schedule.departure_at
 
 
-def _load_ticket(db: Session, user: User, booking_code: str, *, operator: bool, lock: bool) -> Booking:
+def _load_ticket(db: Session, actor: BookingActor | User, booking_code: str, *, operator: bool, lock: bool) -> Booking:
+    actor = as_actor(actor)
     stmt = select(Booking).where(Booking.booking_code == booking_code)
     if lock:
         stmt = stmt.with_for_update(of=Booking)
@@ -126,23 +128,24 @@ def _load_ticket(db: Session, user: User, booking_code: str, *, operator: bool, 
     if booking is None:
         raise InventoryError("Ticket not found", 404)
     if operator:
-        if user.role != "admin":
+        if not actor.is_admin:
             raise InventoryError("Admin access is required", 403)
-    elif booking.user_id != user.id:
+    elif not actor.owns_booking(booking):
         raise InventoryError("Ticket not found", 404)
     return booking
 
 
-def cancellation_quote(db: Session, user: User, booking_code: str, *, operator: bool) -> dict:
-    booking = _load_ticket(db, user, booking_code, operator=operator, lock=False)
+def cancellation_quote(db: Session, actor: BookingActor | User, booking_code: str, *, operator: bool) -> dict:
+    booking = _load_ticket(db, actor, booking_code, operator=operator, lock=False)
     if booking.status != "confirmed":
         raise InventoryError("This ticket is not active", 400)
     return quote_cancellation(db, booking, operator=operator)
 
 
-def request_refund(db: Session, user: User, booking_code: str) -> dict:
+def request_refund(db: Session, actor: BookingActor | User, booking_code: str) -> dict:
     """A passenger asks for money back. The ticket stays valid until an admin sends the refund."""
-    booking = _load_ticket(db, user, booking_code, operator=False, lock=True)
+    actor = as_actor(actor)
+    booking = _load_ticket(db, actor, booking_code, operator=False, lock=True)
     if booking.status != "confirmed":
         raise InventoryError("This ticket is not active", 400)
     existing = db.scalar(select(Refund).where(Refund.booking_id == booking.id, Refund.status.in_(("requested", "pending", "succeeded"))))
@@ -161,7 +164,7 @@ def request_refund(db: Session, user: User, booking_code: str) -> dict:
     db.add(refund)
     audit(
         db,
-        actor_id=user.id,
+        actor_id=actor.user_id,
         action="refund_requested",
         booking_code=booking.booking_code,
         summary=f"The passenger requested a refund for {booking.booking_code}.",
@@ -272,8 +275,9 @@ def initiate_refund(db: Session, admin: User, booking_code: str, amount_text: st
     }
 
 
-def cancel_ticket(db: Session, user: User, booking_code: str, *, operator: bool) -> dict:
-    booking = _load_ticket(db, user, booking_code, operator=operator, lock=True)
+def cancel_ticket(db: Session, actor: BookingActor | User, booking_code: str, *, operator: bool) -> dict:
+    actor = as_actor(actor)
+    booking = _load_ticket(db, actor, booking_code, operator=operator, lock=True)
     if booking.status != "confirmed":
         raise InventoryError("This ticket is not active", 400)
     quote = quote_cancellation(db, booking, operator=operator)
@@ -303,7 +307,7 @@ def cancel_ticket(db: Session, user: User, booking_code: str, *, operator: bool)
     who = "An operator cancelled" if operator else "The passenger cancelled"
     audit(
         db,
-        actor_id=user.id,
+        actor_id=actor.user_id,
         action="cancellation_requested",
         booking_code=booking.booking_code,
         summary=f"{who} {booking.booking_code}. Refund due USD {quote['refund_amount']}.",
@@ -452,8 +456,8 @@ def list_bookings(db: Session, status: str | None) -> list[dict]:
             {
                 "booking_code": booking.booking_code,
                 "booking_status": booking.status,
-                "customer_name": customer.full_name if customer is not None else "Unknown",
-                "customer_email": customer.email if customer is not None else "",
+                "customer_name": customer.full_name if customer is not None else (booking.guest_name or "Guest"),
+                "customer_email": customer.email if customer is not None else (booking.guest_email or "Guest checkout"),
                 "schedule_type": snapshot["trip"]["schedule_type"],
                 "origin_code": snapshot["trip"]["origin_city"]["code"],
                 "destination_code": snapshot["trip"]["destination_city"]["code"],
@@ -475,7 +479,11 @@ def list_audit(db: Session) -> list[dict]:
         {
             "id": event.id,
             "action": event.action,
-            "actor_name": actors.get(event.actor_user_id, "Payment service") if event.actor_user_id is not None else "Payment service",
+            "actor_name": (
+                actors.get(event.actor_user_id, "Payment service")
+                if event.actor_user_id is not None
+                else ("Guest" if event.action in ("refund_requested", "cancellation_requested") else "Payment service")
+            ),
             "booking_code": event.booking_code,
             "summary": event.summary,
             "created_at": event.created_at,

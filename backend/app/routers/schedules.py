@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.deps import get_current_user, get_db, require_admin
+from app.deps import get_db, get_optional_user, require_admin
 from app.models import City, Schedule, User
 from app.schemas import ScheduleListItem, ScheduleOut, ScheduleWrite, SummaryOut
 from app.services.holds import expire_due_holds
@@ -64,7 +64,6 @@ def published_schedules(
     destination_city_id: int | None = None,
     journey_date: date | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
 ) -> list[dict]:
     if expire_due_holds(db):
         db.commit()
@@ -87,9 +86,9 @@ def create(payload: ScheduleWrite, db: Session = Depends(get_db), _: User = Depe
 def detail(
     schedule_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User | None = Depends(get_optional_user),
 ) -> dict:
-    return _call(lambda: get_schedule(db, schedule_id, admin=user.role == "admin"))
+    return _call(lambda: get_schedule(db, schedule_id, admin=user is not None and user.role == "admin"))
 
 
 @router.put("/schedules/{schedule_id}", response_model=ScheduleOut)

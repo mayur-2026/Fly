@@ -22,11 +22,33 @@ function messageFromDetail(detail: unknown): string {
   return "Request failed";
 }
 
+const GUEST_TOKEN_KEY = "fly_guest_token";
+
+export function getGuestToken(): string {
+  let token = localStorage.getItem(GUEST_TOKEN_KEY);
+  if (!token) {
+    token =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `gst_${crypto.randomUUID().replace(/-/g, "")}`
+        : `gst_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(GUEST_TOKEN_KEY, token);
+  }
+  return token;
+}
+
+export function setGuestToken(token: string): void {
+  localStorage.setItem(GUEST_TOKEN_KEY, token);
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem("fly_token");
   const headers = new Headers(options.headers);
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  } else {
+    headers.set("X-Guest-Token", getGuestToken());
+  }
 
   let response: Response;
   try {
@@ -34,6 +56,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   } catch {
     throw new ApiError(0, "The API is not reachable. Start the backend and refresh.");
   }
+
+  const returnedGuest = response.headers.get("X-Guest-Token");
+  if (!token && returnedGuest) setGuestToken(returnedGuest);
 
   if (response.status === 204) return undefined as T;
   const body = (await response.json().catch(() => ({}))) as { detail?: unknown } | null;

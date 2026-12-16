@@ -2,11 +2,12 @@ import secrets
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.deps import BookingActor, as_actor
 from app.models import Booking, BookingSeat, Schedule, Seat, SeatLock, User, utcnow
 from app.services.schedules import InventoryError, _wall_time
 
@@ -179,15 +180,22 @@ def serialize_hold(db: Session, booking: Booking) -> dict:
     payload = booking_snapshot(db, booking)
     if payload["expires_at"] is None:
         raise InventoryError("This hold has no expiry", 500)
+    payload["guest_token"] = booking.guest_token if booking.user_id is None else None
     return payload
 
 
-def _active_hold(db: Session, user_id: int) -> Booking | None:
+def _active_hold(db: Session, actor: BookingActor) -> Booking | None:
     moment = utcnow()
+    if actor.user is not None:
+        owner_filter = Booking.user_id == actor.user.id
+    elif actor.guest_token:
+        owner_filter = and_(Booking.user_id.is_(None), Booking.guest_token == actor.guest_token)
+    else:
+        return None
     return db.scalar(
         select(Booking)
         .where(
-            Booking.user_id == user_id,
+            owner_filter,
             Booking.expires_at > moment,
             Booking.status.in_(("hold", "pending_payment")),
         )
@@ -195,10 +203,11 @@ def _active_hold(db: Session, user_id: int) -> Booking | None:
     )
 
 
-def current_hold(db: Session, user: User) -> dict | None:
+def current_hold(db: Session, actor: BookingActor | User) -> dict | None:
+    actor = as_actor(actor)
     if expire_due_holds(db):
         db.commit()
-    booking = _active_hold(db, user.id)
+    booking = _active_hold(db, actor)
     if booking is None:
         return None
     return serialize_hold(db, booking)
@@ -225,12 +234,15 @@ def _taken_seat_ids(db: Session, seat_ids: list[int]) -> set[int]:
 
 def create_hold(
     db: Session,
-    user: User,
+    actor: BookingActor | User,
     schedule_id: int,
     seat_ids: list[int],
     boarding_point: str | None,
     drop_point: str | None,
+    guest_name: str | None = None,
+    guest_email: str | None = None,
 ) -> dict:
+    actor = as_actor(actor)
     if len(seat_ids) != len(set(seat_ids)):
         raise InventoryError("Each seat can be selected once")
     if len(seat_ids) > MAX_SEATS:
@@ -239,12 +251,22 @@ def create_hold(
     if expire_due_holds(db):
         db.commit()
 
-    db.execute(select(User).where(User.id == user.id).with_for_update(of=User))
+    if actor.user is not None:
+        db.execute(select(User).where(User.id == actor.user.id).with_for_update(of=User))
+        guest_token = None
+        guest_name = None
+        guest_email = None
+    else:
+        guest_token = actor.guest_token or ("gst_" + secrets.token_hex(16))
+        actor = BookingActor(guest_token=guest_token)
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:tok))"), {"tok": guest_token})
+
     schedule = db.scalar(select(Schedule).where(Schedule.id == schedule_id).with_for_update(of=Schedule))
     if schedule is None or schedule.status != "published":
         raise InventoryError("This departure is not available", 404)
 
-    existing = _active_hold(db, user.id)
+    existing = _active_hold(db, actor)
     if existing is not None:
         if existing.status == "pending_payment":
             raise InventoryError(
@@ -285,7 +307,10 @@ def create_hold(
 
     moment = utcnow()
     booking = Booking(
-        user_id=user.id,
+        user_id=actor.user_id,
+        guest_token=guest_token,
+        guest_name=guest_name,
+        guest_email=guest_email,
         schedule_id=schedule.id,
         status="hold",
         booking_code="FY" + secrets.token_hex(5).upper(),
@@ -320,9 +345,10 @@ def create_hold(
     return serialize_hold(db, booking)
 
 
-def release_hold(db: Session, user: User, booking_id: int) -> dict:
+def release_hold(db: Session, actor: BookingActor | User, booking_id: int) -> dict:
+    actor = as_actor(actor)
     booking = db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update(of=Booking))
-    if booking is None or booking.user_id != user.id:
+    if booking is None or not actor.owns_booking(booking):
         raise InventoryError("Hold not found", 404)
     moment = utcnow()
     if booking.status not in ("hold", "pending_payment") or booking.expires_at is None or booking.expires_at <= moment:
@@ -340,11 +366,12 @@ def release_hold(db: Session, user: User, booking_id: int) -> dict:
     return serialize_hold(db, booking)
 
 
-def seat_map(db: Session, user: User, schedule_id: int) -> dict:
+def seat_map(db: Session, actor: BookingActor | User, schedule_id: int) -> dict:
+    actor = as_actor(actor)
     if expire_due_holds(db):
         db.commit()
     schedule = db.get(Schedule, schedule_id)
-    if schedule is None or (user.role != "admin" and schedule.status != "published"):
+    if schedule is None or (not actor.is_admin and schedule.status != "published"):
         raise InventoryError("Schedule not found", 404)
     moment = utcnow()
     occupancy = db.execute(
@@ -360,9 +387,9 @@ def seat_map(db: Session, user: User, schedule_id: int) -> dict:
         if booking.status == "confirmed":
             state_by_seat[seat_id] = "booked"
         elif state_by_seat.get(seat_id) != "booked":
-            state_by_seat[seat_id] = "yours" if booking.user_id == user.id else "held"
+            state_by_seat[seat_id] = "yours" if actor.owns_booking(booking) else "held"
     seats = sorted(schedule.seats, key=lambda seat: (seat.row_number, seat.column_index))
-    your_hold = _active_hold(db, user.id)
+    your_hold = _active_hold(db, actor)
     return {
         "schedule_id": schedule.id,
         "seats": [

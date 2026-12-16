@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../auth";
 import { classLabel, describePrices, formatMoney, formatRemaining, formatWhen, routeLabel } from "../format";
 import type { Checkout, Hold, PaymentResult, ScheduleDetail, SeatMap, SeatState } from "../types";
 import { CustomerShell } from "./CustomerShell";
@@ -8,6 +9,7 @@ import { CustomerShell } from "./CustomerShell";
 const MAX_SEATS = 6;
 
 export function TripPage() {
+  const { user } = useAuth();
   const params = useParams();
   const navigate = useNavigate();
   const scheduleId = Number(params.id);
@@ -16,6 +18,8 @@ export function TripPage() {
   const [selected, setSelected] = useState<number[]>([]);
   const [boarding, setBoarding] = useState("");
   const [drop, setDrop] = useState("");
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -168,7 +172,15 @@ export function TripPage() {
     try {
       const checkout = await api<Checkout>("/api/payments", {
         method: "POST",
-        body: JSON.stringify({ booking_id: ownHold.id }),
+        body: JSON.stringify({
+          booking_id: ownHold.id,
+          ...(user
+            ? {}
+            : {
+                guest_name: guestName.trim() || null,
+                guest_email: guestEmail.trim() || null,
+              }),
+        }),
       });
       if (checkout.checkout_url) {
         window.location.assign(checkout.checkout_url);
@@ -283,6 +295,28 @@ export function TripPage() {
                 </p>
                 <p>Total {formatMoney(ownHold.total)}</p>
                 {ownHold.boarding_point && <p className="muted">Board at {ownHold.boarding_point}. Drop at {ownHold.drop_point}.</p>}
+                {!user && ownHold.status === "hold" && (
+                  <div className="field-grid">
+                    <label>
+                      Passenger name (optional)
+                      <input
+                        type="text"
+                        placeholder="Full name"
+                        value={guestName}
+                        onChange={(event) => setGuestName(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Email (optional)
+                      <input
+                        type="email"
+                        placeholder="you@example.com"
+                        value={guestEmail}
+                        onChange={(event) => setGuestEmail(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
                 <button className="button button-primary" type="button" disabled={pending} onClick={() => void pay()}>
                   Pay {formatMoney(ownHold.total)}
                 </button>

@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.deps import get_current_user, get_db, require_admin
+from app.deps import get_db, require_admin
 from app.models import City, Schedule, User
 from app.schemas import CityIn, CityOut
 from app.services.schedules import InventoryError, validate_timezone
@@ -16,7 +16,7 @@ def _raise(exc: InventoryError) -> None:
 
 
 @router.get("", response_model=list[CityOut])
-def list_cities(db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> list[City]:
+def list_cities(db: Session = Depends(get_db)) -> list[City]:
     return list(db.scalars(select(City).order_by(City.name.asc())))
 
 

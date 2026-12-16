@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import QRCode from "qrcode";
 import { api } from "../api";
 import { classLabel, formatMoney, formatWhen, routeLabel } from "../format";
@@ -8,8 +8,11 @@ import { CustomerShell } from "./CustomerShell";
 
 export function TicketPage() {
   const params = useParams();
+  const location = useLocation();
   const code = params.code ?? "";
-  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const stateTicket = (location.state as { ticket?: Ticket } | null)?.ticket;
+  const initialTicket = stateTicket && stateTicket.booking_code === code ? stateTicket : null;
+  const [ticket, setTicket] = useState<Ticket | null>(initialTicket);
   const [qr, setQr] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,7 +24,11 @@ export function TicketPage() {
 
   useEffect(() => {
     if (!code) return;
-    loadTicket().catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load this ticket"));
+    loadTicket().catch((err: unknown) => {
+      if (!initialTicket) {
+        setError(err instanceof Error ? err.message : "Could not load this ticket");
+      }
+    });
   }, [code]);
 
   useEffect(() => {
@@ -69,6 +76,11 @@ export function TicketPage() {
             <p className="muted">Arrives {formatWhen(ticket.trip.arrival_local)}</p>
             <p>{ticket.seats.map((seat) => `${seat.seat_number} ${classLabel(seat.seat_class)} ${formatMoney(seat.price)}`).join(" · ")}</p>
             <p>Total {formatMoney(ticket.total)}</p>
+            {(ticket.guest_name || ticket.guest_email) && (
+              <p className="muted">
+                {[ticket.guest_name, ticket.guest_email].filter(Boolean).join(" · ")}
+              </p>
+            )}
             {ticket.boarding_point && <p className="muted">Board at {ticket.boarding_point}. Drop at {ticket.drop_point}.</p>}
             {ticket.status === "confirmed" && (
               <p className="muted">The fare is the price locked when the seats were held. The QR is signed for this booking.</p>

@@ -1,18 +1,21 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import type { NoticeList } from "../types";
 
 export function CustomerShell({ title, children }: { title: string; children: ReactNode }) {
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
+    if (!user) return;
     api<NoticeList>("/api/notices")
       .then((data) => setUnread(data.unread))
       .catch(() => setUnread(0));
-  }, [title]);
+  }, [title, user]);
+
+  const badgeCount = user ? unread : 0;
 
   return (
     <div className="catalog">
@@ -25,11 +28,17 @@ export function CustomerShell({ title, children }: { title: string; children: Re
             Search
           </NavLink>
           <NavLink to="/app/tickets">Tickets</NavLink>
-          <NavLink to="/app/notices">{unread > 0 ? `Notices ${unread}` : "Notices"}</NavLink>
+          {user && <NavLink to="/app/notices">{badgeCount > 0 ? `Notices ${badgeCount}` : "Notices"}</NavLink>}
         </nav>
-        <button className="button button-ghost button-small" type="button" onClick={logout}>
-          Sign out
-        </button>
+        {user ? (
+          <button className="button button-ghost button-small" type="button" onClick={logout}>
+            Sign out
+          </button>
+        ) : (
+          <Link className="button button-ghost button-small" to="/login">
+            Sign in
+          </Link>
+        )}
       </header>
       <div className="page-intro">
         <h1>{title}</h1>

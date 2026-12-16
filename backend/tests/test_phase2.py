@@ -221,7 +221,18 @@ def test_hold_rules_for_drafts_buses_and_seat_counts(client: TestClient, db, adm
     assert held.status_code == 201, held.text
     assert held.json()["total"] == "2300.00"
     assert held.json()["boarding_point"] == "City Center"
-    assert client.post("/api/holds", json={"schedule_id": bus["id"], "seat_ids": [seater["id"]]}).status_code == 401
+    other_sleeper = next(seat for seat in bus["seats"] if seat["seat_class"] == "sleeper" and seat["id"] != sleeper["id"])
+    guest_held = client.post(
+        "/api/holds",
+        json={
+            "schedule_id": bus["id"],
+            "seat_ids": [other_sleeper["id"]],
+            "boarding_point": "City Center",
+            "drop_point": "Station Road",
+        },
+    )
+    assert guest_held.status_code == 201, guest_held.text
+    assert guest_held.json()["guest_token"]
 
 
 def test_active_hold_blocks_edits_and_cancel_releases_it(client: TestClient, db, admin_token: str):

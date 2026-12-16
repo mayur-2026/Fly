@@ -60,7 +60,7 @@ export function LoginPage() {
           {pending ? "Signing in…" : "Sign in"}
         </button>
         <p className="fine-print">
-          <Link to="/register">Create a customer account</Link>
+          <Link to="/register">Create a customer account</Link> · <Link to="/app">Continue without signing in</Link>
         </p>
       </form>
     </div>
