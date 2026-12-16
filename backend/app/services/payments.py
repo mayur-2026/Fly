@@ -308,6 +308,88 @@ def demo_checkout(db: Session, actor: BookingActor | User, provider_ref: str) ->
     return apply_webhook(db, body, sign_webhook(body))
 
 
+def _luhn_ok(digits: str) -> bool:
+    if not (12 <= len(digits) <= 19) or not digits.isdigit():
+        return False
+    total = 0
+    for idx, ch in enumerate(reversed(digits)):
+        num = int(ch)
+        if idx % 2 == 1:
+            num *= 2
+            if num > 9:
+                num -= 9
+        total += num
+    return total % 10 == 0
+
+
+def card_checkout(
+    db: Session,
+    actor: BookingActor | User,
+    provider_ref: str,
+    *,
+    card_number: str,
+    exp_month: int,
+    exp_year: int,
+    cvc: str,
+) -> dict:
+    """Confirm a pending booking directly with a card (Stripe PaymentIntent in test/live or demo mode)."""
+    actor = as_actor(actor)
+    digits = "".join(ch for ch in card_number if ch.isdigit())
+    if not _luhn_ok(digits):
+        raise InventoryError("Enter a valid card number.", 400)
+    if not cvc.isdigit() or len(cvc) not in (3, 4):
+        raise InventoryError("Enter a valid card security code.", 400)
+    full_year = 2000 + exp_year if exp_year < 100 else exp_year
+    now_dt = utcnow()
+    if (full_year, exp_month) < (now_dt.year, now_dt.month):
+        raise InventoryError("This card is expired.", 400)
+
+    payment, booking = _load_open_payment(db, provider_ref)
+    if not actor.owns_booking(booking):
+        raise InventoryError("Payment not found", 404)
+    if payment.status == "succeeded" and booking.status == "confirmed":
+        return {"status": "succeeded", "booking_code": booking.booking_code, "ticket": ticket_for(db, booking)}
+    if booking.status != "pending_payment" or booking.expires_at is None or booking.expires_at <= now_dt:
+        raise InventoryError("This hold is no longer active.", 409)
+
+    if settings.stripe_secret_key:
+        stripe.api_key = settings.stripe_secret_key
+        try:
+            if settings.stripe_secret_key.startswith("sk_test_") and digits.startswith(("424242", "400005", "555555")):
+                pm_token = "pm_card_mastercard" if digits.startswith("5") else "pm_card_visa"
+            else:
+                pm = stripe.PaymentMethod.create(
+                    type="card",
+                    card={
+                        "number": digits,
+                        "exp_month": exp_month,
+                        "exp_year": full_year,
+                        "cvc": cvc,
+                    },
+                )
+                pm_token = pm["id"]
+            intent = stripe.PaymentIntent.create(
+                amount=_cents(Decimal(payment.amount)),
+                currency=(payment.currency or "USD").lower(),
+                payment_method=pm_token,
+                confirm=True,
+                automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
+                metadata={"provider_ref": payment.provider_ref, "booking_code": booking.booking_code},
+            )
+        except stripe.StripeError as exc:
+            raise InventoryError(str(getattr(exc, "user_message", None) or exc), 402) from exc
+
+        if intent.get("status") != "succeeded":
+            raise InventoryError("The card payment could not be confirmed.", 402)
+        payment.stripe_payment_intent_id = intent["id"]
+        return _confirm_paid(db, payment, booking, f"pi_{intent['id']}")
+
+    if settings.payment_demo:
+        return demo_checkout(db, actor, provider_ref)
+
+    raise InventoryError("Card checkout is not configured.", 503)
+
+
 def _payment_view(payment: Payment, booking: Booking) -> dict:
     return {
         "provider_ref": payment.provider_ref,

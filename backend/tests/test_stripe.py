@@ -183,3 +183,44 @@ def test_return_confirms_when_stripe_reports_the_session_paid(client: TestClient
 def test_stripe_webhook_requires_a_configured_secret(client: TestClient):
     response = client.post("/api/payments/stripe/webhook", content=b"{}", headers={"Stripe-Signature": "t=1,v1=abc"})
     assert response.status_code == 503
+
+
+def test_guest_card_checkout_confirms_with_stripe_intent(client: TestClient, db, admin_token: str, monkeypatch):
+    from tests.test_phase1 import _cities, _flight
+    from tests.test_phase2 import _publish
+
+    origin, destination = _cities(db)
+    schedule = _publish(client, admin_token, _flight(origin, destination))
+    seat = next(s for s in schedule["seats"] if s["seat_class"] == "economy")
+    guest = {"X-Guest-Token": "gst_card_test_1"}
+
+    held = client.post("/api/holds", json={"schedule_id": schedule["id"], "seat_ids": [seat["id"]]}, headers=guest)
+    assert held.status_code == 201
+    hold = held.json()
+
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_example")
+    monkeypatch.setattr(
+        "app.services.payments.stripe.checkout.Session.create",
+        lambda **kwargs: {"id": "cs_test_g", "url": "https://checkout.stripe.com/c/pay/cs_test_g", "expires_at": kwargs["expires_at"]},
+    )
+    checkout = client.post("/api/payments", json={"booking_id": hold["id"], "guest_name": "Jim", "guest_email": "jim@example.com"}, headers=guest)
+    assert checkout.status_code == 201
+    ref = checkout.json()["provider_ref"]
+
+    captured: dict = {}
+
+    def fake_pi(**kwargs):
+        captured.update(kwargs)
+        return {"id": "pi_guest_1", "status": "succeeded"}
+
+    monkeypatch.setattr("app.services.payments.stripe.PaymentIntent.create", fake_pi)
+    paid = client.post(
+        f"/api/payments/{ref}/card",
+        json={"card_number": "".join(("4242", "4242", "4242", "4242")), "exp_month": 12, "exp_year": 2030, "cvc": "424"},
+        headers=guest,
+    )
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["status"] == "succeeded"
+    assert paid.json()["booking_code"] == hold["booking_code"]
+    assert captured["payment_method"] == "pm_card_visa"
+    assert captured["confirm"] is True

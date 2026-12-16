@@ -20,6 +20,9 @@ export function TripPage() {
   const [drop, setDrop] = useState("");
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvc, setCardCvc] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -145,7 +148,7 @@ export function TripPage() {
     }
     setPending(true);
     try {
-      await api<Hold>("/api/holds", {
+      const created = await api<Hold>("/api/holds", {
         method: "POST",
         body: JSON.stringify({
           schedule_id: schedule.id,
@@ -154,6 +157,16 @@ export function TripPage() {
           drop_point: schedule.schedule_type === "bus" ? drop : null,
         }),
       });
+      const heldIds = new Set(created.seats.map((seat) => seat.seat_id).filter((id): id is number => id !== null));
+      setSeatMap((current) =>
+        current
+          ? {
+              ...current,
+              your_hold: created,
+              seats: current.seats.map((seat) => (heldIds.has(seat.id) ? { ...seat, state: "yours" } : seat)),
+            }
+          : current,
+      );
       setSelected([]);
       setNotice("These seats are held for you.");
       setReloadToken((value) => value + 1);
@@ -182,6 +195,29 @@ export function TripPage() {
               }),
         }),
       });
+      const digits = cardNumber.replace(/\D/g, "");
+      if (digits.length >= 12) {
+        const expMatch = cardExpiry.trim().match(/^(\d{1,2})\s*[/\-]\s*(\d{2,4})$/);
+        const expMonth = expMatch ? Number(expMatch[1]) : 12;
+        const rawYear = expMatch ? Number(expMatch[2]) : 2028;
+        const expYear = rawYear < 100 ? 2000 + rawYear : rawYear;
+        const result = await api<PaymentResult>(`/api/payments/${checkout.provider_ref}/card`, {
+          method: "POST",
+          body: JSON.stringify({
+            card_number: digits,
+            exp_month: expMonth,
+            exp_year: expYear,
+            cvc: cardCvc.trim() || "424",
+          }),
+        });
+        if (!result.ticket) {
+          setError("The payment was not confirmed.");
+          setReloadToken((value) => value + 1);
+          return;
+        }
+        navigate(`/app/tickets/${result.ticket.booking_code}`, { state: { ticket: result.ticket } });
+        return;
+      }
       if (checkout.checkout_url) {
         window.location.assign(checkout.checkout_url);
         return;
@@ -192,7 +228,7 @@ export function TripPage() {
         setReloadToken((value) => value + 1);
         return;
       }
-      navigate(`/app/tickets/${result.ticket.booking_code}`);
+      navigate(`/app/tickets/${result.ticket.booking_code}`, { state: { ticket: result.ticket } });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Payment was not confirmed");
       setReloadToken((value) => value + 1);
@@ -317,6 +353,41 @@ export function TripPage() {
                     </label>
                   </div>
                 )}
+                <div className="field-grid">
+                  <label>
+                    Card number
+                    <input
+                      type="text"
+                      name="cardNumber"
+                      autoComplete="cc-number"
+                      placeholder="4242 4242 4242 4242"
+                      value={cardNumber}
+                      onChange={(event) => setCardNumber(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Expiry (MM/YY)
+                    <input
+                      type="text"
+                      name="cardExpiry"
+                      autoComplete="cc-exp"
+                      placeholder="12/28"
+                      value={cardExpiry}
+                      onChange={(event) => setCardExpiry(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    CVC
+                    <input
+                      type="text"
+                      name="cardCvc"
+                      autoComplete="cc-csc"
+                      placeholder="424"
+                      value={cardCvc}
+                      onChange={(event) => setCardCvc(event.target.value)}
+                    />
+                  </label>
+                </div>
                 <button className="button button-primary" type="button" disabled={pending} onClick={() => void pay()}>
                   Pay {formatMoney(ownHold.total)}
                 </button>

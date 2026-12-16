@@ -310,6 +310,13 @@ class CheckoutOut(BaseModel):
     checkout_url: str | None = None
 
 
+class CardCheckoutIn(BaseModel):
+    card_number: str = Field(min_length=12, max_length=25)
+    exp_month: int = Field(ge=1, le=12)
+    exp_year: int = Field(ge=24, le=2099)
+    cvc: str = Field(min_length=3, max_length=4)
+
+
 class PaymentStatusOut(BaseModel):
     provider_ref: str
     status: Literal["pending", "succeeded", "failed", "expired", "cancelled"]

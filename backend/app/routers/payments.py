@@ -4,10 +4,11 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.deps import BookingActor, get_booking_actor, get_db
-from app.schemas import CheckoutIn, CheckoutOut, PaymentResultOut, PaymentStatusOut, TicketCheckOut, TicketOut
+from app.schemas import CardCheckoutIn, CheckoutIn, CheckoutOut, PaymentResultOut, PaymentStatusOut, TicketCheckOut, TicketOut
 from app.services.payments import (
     apply_stripe_event,
     apply_webhook,
+    card_checkout,
     demo_checkout,
     get_ticket,
     list_tickets,
@@ -40,6 +41,26 @@ def checkout(
 @router.post("/payments/{provider_ref}/demo", response_model=PaymentResultOut)
 def demo(provider_ref: str, db: Session = Depends(get_db), actor: BookingActor = Depends(get_booking_actor)) -> dict:
     return _call(lambda: demo_checkout(db, actor, provider_ref))
+
+
+@router.post("/payments/{provider_ref}/card", response_model=PaymentResultOut)
+def pay_with_card(
+    provider_ref: str,
+    payload: CardCheckoutIn,
+    db: Session = Depends(get_db),
+    actor: BookingActor = Depends(get_booking_actor),
+) -> dict:
+    return _call(
+        lambda: card_checkout(
+            db,
+            actor,
+            provider_ref,
+            card_number=payload.card_number,
+            exp_month=payload.exp_month,
+            exp_year=payload.exp_year,
+            cvc=payload.cvc,
+        )
+    )
 
 
 @router.get("/payments/{provider_ref}", response_model=PaymentStatusOut)
