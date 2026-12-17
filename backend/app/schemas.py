@@ -317,6 +317,35 @@ class CardCheckoutIn(BaseModel):
     cvc: str = Field(min_length=3, max_length=4)
 
 
+class GuestCheckoutIn(BaseModel):
+    schedule_id: int
+    seat_ids: list[int] = Field(min_length=1, max_length=6)
+    boarding_point: str | None = None
+    drop_point: str | None = None
+    guest_name: str | None = Field(default=None, max_length=120)
+    guest_email: str | None = Field(default=None, max_length=255)
+    card: CardCheckoutIn | None = None
+    confirm_demo: bool = False
+
+    @field_validator("boarding_point", "drop_point")
+    @classmethod
+    def strip_stop(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        return text or None
+
+    @field_validator("guest_name")
+    @classmethod
+    def normalize_guest_name(cls, value: str | None) -> str | None:
+        return _clean_optional_name(value)
+
+    @field_validator("guest_email")
+    @classmethod
+    def normalize_guest_email(cls, value: str | None) -> str | None:
+        return _clean_optional_email(value)
+
+
 class PaymentStatusOut(BaseModel):
     provider_ref: str
     status: Literal["pending", "succeeded", "failed", "expired", "cancelled"]
@@ -428,6 +457,19 @@ class NoticeListOut(BaseModel):
 class PaymentResultOut(BaseModel):
     status: Literal["succeeded", "failed"]
     booking_code: str
+    ticket: TicketOut | None = None
+
+
+class GuestCheckoutOut(BaseModel):
+    status: Literal["pending", "succeeded"]
+    booking_id: int
+    booking_code: str
+    provider_ref: str
+    amount: str
+    currency: str
+    expires_at: datetime
+    guest_token: str
+    checkout_url: str | None = None
     ticket: TicketOut | None = None
 
 

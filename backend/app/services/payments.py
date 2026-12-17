@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.deps import BookingActor, as_actor
 from app.models import Booking, Payment, Refund, SeatLock, User, utcnow
-from app.schemas import WebhookIn
-from app.services.holds import booking_snapshot, expire_due_holds
+from app.schemas import CardCheckoutIn, WebhookIn
+from app.services.holds import booking_snapshot, create_hold, expire_due_holds, release_hold
 from app.services.schedules import InventoryError
 
 
@@ -161,6 +161,8 @@ def start_checkout(
     booking_id: int,
     guest_name: str | None = None,
     guest_email: str | None = None,
+    *,
+    attach_session: bool = True,
 ) -> dict:
     actor = as_actor(actor)
     if expire_due_holds(db):
@@ -182,7 +184,8 @@ def start_checkout(
         .order_by(Payment.id.desc())
     )
     if booking.status == "pending_payment" and existing is not None:
-        return _checkout(existing, booking, _attach_stripe_session(db, existing, booking))
+        checkout_url = _attach_stripe_session(db, existing, booking) if attach_session else None
+        return _checkout(existing, booking, checkout_url)
     if booking.status != "hold":
         raise InventoryError("This hold is no longer active", 400)
     snapshot = booking_snapshot(db, booking)
@@ -198,7 +201,8 @@ def start_checkout(
     db.add(payment)
     db.commit()
     db.refresh(payment)
-    return _checkout(payment, booking, _attach_stripe_session(db, payment, booking))
+    checkout_url = _attach_stripe_session(db, payment, booking) if attach_session else None
+    return _checkout(payment, booking, checkout_url)
 
 
 def _confirm_paid(db: Session, payment: Payment, booking: Booking, event_id: str) -> dict:
@@ -388,6 +392,83 @@ def card_checkout(
         return demo_checkout(db, actor, provider_ref)
 
     raise InventoryError("Card checkout is not configured.", 503)
+
+
+def guest_checkout(
+    db: Session,
+    *,
+    guest_token: str | None,
+    schedule_id: int,
+    seat_ids: list[int],
+    boarding_point: str | None = None,
+    drop_point: str | None = None,
+    guest_name: str | None = None,
+    guest_email: str | None = None,
+    card: CardCheckoutIn | None = None,
+    confirm_demo: bool = False,
+) -> dict:
+    """Hold seats and start or complete guest checkout in a single API call."""
+    hold = create_hold(
+        db,
+        BookingActor(guest_token=guest_token),
+        schedule_id,
+        seat_ids,
+        boarding_point,
+        drop_point,
+        guest_name,
+        guest_email,
+    )
+    resolved_token = hold["guest_token"]
+    if not resolved_token:
+        raise InventoryError("Guest session could not be created", 500)
+    guest_actor = BookingActor(guest_token=resolved_token)
+    attach_session = card is None and bool(settings.stripe_secret_key)
+    try:
+        checkout = start_checkout(
+            db,
+            guest_actor,
+            hold["id"],
+            guest_name,
+            guest_email,
+            attach_session=attach_session,
+        )
+        ticket = None
+        status = "pending"
+        if card is not None:
+            result = card_checkout(
+                db,
+                guest_actor,
+                checkout["provider_ref"],
+                card_number=card.card_number,
+                exp_month=card.exp_month,
+                exp_year=card.exp_year,
+                cvc=card.cvc,
+            )
+            status = result["status"]
+            ticket = result["ticket"]
+        elif confirm_demo and not settings.stripe_secret_key:
+            result = demo_checkout(db, guest_actor, checkout["provider_ref"])
+            status = result["status"]
+            ticket = result["ticket"]
+    except Exception:
+        try:
+            release_hold(db, guest_actor, hold["id"])
+        except Exception:
+            db.rollback()
+        raise
+
+    return {
+        "status": status,
+        "booking_id": hold["id"],
+        "booking_code": checkout["booking_code"],
+        "provider_ref": checkout["provider_ref"],
+        "amount": checkout["amount"],
+        "currency": checkout["currency"],
+        "expires_at": checkout["expires_at"],
+        "guest_token": resolved_token,
+        "checkout_url": checkout["checkout_url"],
+        "ticket": ticket,
+    }
 
 
 def _payment_view(payment: Payment, booking: Booking) -> dict:

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from tests.conftest import auth
-from tests.test_phase1 import _cities, _flight
+from tests.test_phase1 import _bus, _cities, _flight
 from tests.test_phase2 import _publish
 
 
@@ -198,3 +198,101 @@ def test_guest_stripe_checkout_and_return_without_auth(client: TestClient, db, a
     found = client.get("/api/tickets/lookup", params={"booking_code": held.json()["booking_code"]})
     assert found.status_code == 200
     assert found.json()["booking_code"] == held.json()["booking_code"]
+
+
+def test_single_guest_checkout_api_demo_and_bus(client: TestClient, db, admin_token: str):
+    origin, destination = _cities(db)
+    bus = _publish(client, admin_token, _bus(origin, destination))
+    seater = next(s for s in bus["seats"] if s["seat_class"] == "seater")
+
+    res = client.post(
+        "/api/guest/checkout",
+        json={
+            "schedule_id": bus["id"],
+            "seat_ids": [seater["id"]],
+            "boarding_point": "City Center",
+            "drop_point": "Station Road",
+            "guest_name": "Alex OneCall",
+            "guest_email": "alex@example.com",
+            "confirm_demo": True,
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["status"] == "succeeded"
+    assert body["amount"] == "900.00"
+    assert body["guest_token"]
+    assert res.headers["X-Guest-Token"] == body["guest_token"]
+    assert body["ticket"]["booking_code"] == body["booking_code"]
+    assert body["ticket"]["guest_name"] == "Alex OneCall"
+    assert body["ticket"]["guest_email"] == "alex@example.com"
+    assert body["ticket"]["qr_token"]
+
+    tickets = client.get("/api/tickets", headers=_guest(body["guest_token"]))
+    assert tickets.status_code == 200
+    assert [t["booking_code"] for t in tickets.json()] == [body["booking_code"]]
+
+
+def test_single_guest_checkout_api_card_and_failure_cleanup(client: TestClient, db, admin_token: str, monkeypatch):
+    origin, destination = _cities(db)
+    schedule = _publish(client, admin_token, _flight(origin, destination))
+    seat = next(s for s in schedule["seats"] if s["seat_class"] == "economy")
+
+    # Invalid card number fails and leaves the seat available (no orphaned hold)
+    bad = client.post(
+        "/api/guest/checkout",
+        json={
+            "schedule_id": schedule["id"],
+            "seat_ids": [seat["id"]],
+            "card": {"card_number": "4111111111111112", "exp_month": 12, "exp_year": 2029, "cvc": "123"},
+        },
+    )
+    assert bad.status_code == 400
+    seat_map = client.get(f"/api/schedules/{schedule['id']}/seats").json()
+    assert next(r for r in seat_map["seats"] if r["id"] == seat["id"])["state"] == "available"
+
+    # Valid card with Stripe PaymentIntent mocked confirms in a single call without creating a Checkout Session
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_single")
+    monkeypatch.setattr(
+        "app.services.payments.stripe.PaymentIntent.create",
+        lambda **kwargs: {"id": "pi_single_1", "status": "succeeded"},
+    )
+    ok = client.post(
+        "/api/guest/checkout",
+        json={
+            "schedule_id": schedule["id"],
+            "seat_ids": [seat["id"]],
+            "guest_name": "Card Guest",
+            "card": {"card_number": "4242424242424242", "exp_month": 12, "exp_year": 2029, "cvc": "424"},
+        },
+    )
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["status"] == "succeeded"
+    assert ok.json()["checkout_url"] is None
+    assert ok.json()["ticket"]["booking_code"] == ok.json()["booking_code"]
+
+
+def test_single_guest_checkout_api_stripe_redirect_mode(client: TestClient, db, admin_token: str, monkeypatch):
+    origin, destination = _cities(db)
+    schedule = _publish(client, admin_token, _flight(origin, destination))
+    seat = next(s for s in schedule["seats"] if s["seat_class"] == "economy")
+
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_redirect")
+    monkeypatch.setattr(
+        "app.services.payments.stripe.checkout.Session.create",
+        lambda **kwargs: {"id": "cs_single_1", "url": "https://checkout.stripe.com/c/pay/cs_single_1", "expires_at": kwargs["expires_at"]},
+    )
+    res = client.post(
+        "/api/guest/checkout",
+        json={
+            "schedule_id": schedule["id"],
+            "seat_ids": [seat["id"]],
+            "guest_email": "redirect@example.com",
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["status"] == "pending"
+    assert body["checkout_url"] == "https://checkout.stripe.com/c/pay/cs_single_1"
+    assert body["ticket"] is None
+    assert body["guest_token"]
