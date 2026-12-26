@@ -73,7 +73,7 @@ def health() -> dict[str, str]:
 @app.get("/.well-known/zivva.json")
 def zivva_well_known() -> dict[str, str]:
     return {
-        "site_id": "site_XesXd_PMrTmjvHLT",
-        "verification": "zvc_P2FlTbz0LgyMrrvhEvbPVKitoR4BUHHW",
+        "site_id": "site_mgLOWnGzxVzNWBUz",
+        "verification": "zvc_vv29Kem4nye0BNrGYI5ljmJNjWzbNQqQ",
         "openapi": "https://fly-ldwj.onrender.com:443/openapi.json",
     }
