@@ -74,6 +74,6 @@ def health() -> dict[str, str]:
 def zivva_well_known() -> dict[str, str]:
     return {
         "site_id": "site_mgLOWnGzxVzNWBUz",
-        "verification": "zvc_UTkN6cnDBQ1CQaE0fZ_RvcREjg1ku2LR",
+        "verification": "zvc_Vbjw8UDmGPs5BItEQ4r2YpuXtS6Qf9NK",
         "openapi": "https://fly-ldwj.onrender.com:443/openapi.json",
     }
